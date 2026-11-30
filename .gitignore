@@ -3,10 +3,9 @@
 /.tls.0/
 /.tls.tgz
 
-# Local submission history
+# Local submission history and locks (including legacy locations)
+/.config/submit/
 /.submitted-full-score
-
-# Generated grading files and locks
 /.submit.lock
 
 # Local environment metadata

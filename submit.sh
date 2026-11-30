@@ -4,7 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 TLS_DIR="${SCRIPT_DIR}/.tls"
 TLS_UPDATE_URL="https://edu.nopico.org/toby/2026/cpp/local/tls.tgz"
-SUBMITTED_CACHE="${SCRIPT_DIR}/.submitted-full-score"
+SUBMIT_DIR="${SCRIPT_DIR}/.config/submit"
+SUBMITTED_CACHE="${SUBMIT_DIR}/submitted-full-score"
 ACCESS_CHECK_URL="/toby/2026/cpp/challenge/access-check.txt"
 SUBMIT_URL="/toby/2026/cpp/challenge/submit.cgi"
 if [[ -z "${JOBS:-}" ]]; then
@@ -119,7 +120,8 @@ TLSの採点設定を追加すると、その問題も採点・提出の対象�
 更新に失敗した場合は、採点・提出を行わず終了します。
 同じ問題に .cpp と .js がある場合、一括処理では .cpp を優先します。
 章を指定した場合は、採点データがない問題も検出してエラーを表示します。
-提出成功の履歴は .submitted-full-score に記録し、同じ問題の再提出を省略します。
+提出成功の履歴は .config/submit/submitted-full-score に記録し、同じ問題の再提出を省略します。
+既存の .submitted-full-score は自動的に移動します。
 採点失敗・満点未達・送信失敗の場合、終了コードは1です。
 NO_COLOR=1 で色を、NO_ANIMATION=1 でアニメーションを無効にできます。
 EOF
@@ -278,8 +280,23 @@ fi
     fail 'このスクリプトは ~/cpp に配置してください。'; exit 1;
 }
 # TLSを入れ替えても排他ロックが維持されるよう、外側に置く。
-exec 9> "$SCRIPT_DIR/.submit.lock"
+mkdir -p -- "$SUBMIT_DIR"
+exec 9> "$SUBMIT_DIR/submit.lock"
 flock -n 9 || { fail '別の submit.sh が実行中です。'; exit 1; }
+# 旧版が動いている間は、履歴やロックファイルを移動しない。
+if [[ -f "$SCRIPT_DIR/.submit.lock" ]]; then
+    exec 8> "$SCRIPT_DIR/.submit.lock"
+    flock -n 8 || { fail '旧版の submit.sh が実行中です。'; exit 1; }
+fi
+if [[ -f "$SCRIPT_DIR/.submitted-full-score" ]]; then
+    if [[ -f "$SUBMITTED_CACHE" ]]; then
+        cat -- "$SCRIPT_DIR/.submitted-full-score" >> "$SUBMITTED_CACHE"
+        rm -- "$SCRIPT_DIR/.submitted-full-score"
+    else
+        mv -- "$SCRIPT_DIR/.submitted-full-score" "$SUBMITTED_CACHE"
+    fi
+fi
+rm -f -- "$SCRIPT_DIR/.submit.lock"
 TEMP_DIR="$(mktemp -d)"
 update_tls || { fail 'TLSの自動更新に失敗しました。'; exit 1; }
 IDS=()
