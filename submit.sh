@@ -3,6 +3,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 TLS_DIR="${SCRIPT_DIR}/.tls"
+TLS_UPDATE_URL="https://edu.nopico.org/toby/2026/cpp/local/tls.tgz"
 SUBMITTED_CACHE="${SCRIPT_DIR}/.submitted-full-score"
 ACCESS_CHECK_URL="/toby/2026/cpp/challenge/access-check.txt"
 SUBMIT_URL="/toby/2026/cpp/challenge/submit.cgi"
@@ -12,6 +13,7 @@ if [[ -z "${JOBS:-}" ]]; then
 fi
 DO_SUBMIT=1
 ALL=0
+CHAPTER=""
 TEMP_DIR=""
 OWNER_PID="${BASHPID}"
 
@@ -108,8 +110,15 @@ usage() {
   ./submit.sh 問題ID ソースファイル       # 指定した問題を採点・提出
   ./submit.sh --check 問題ID ソースファイル # 指定した問題を採点のみ
   ./submit.sh --jobs 4 --check-all        # 最大4問題を並列採点
+  ./submit.sh --chapter 7                # 第7章だけ採点・提出
+  ./submit.sh --chapter 7 --check-all    # 第7章だけ採点（送信なし）
 既定ではCPU数に応じて最大8問を並列採点し、空いた枠へ次の問題を投入します。
+一括処理の対象は .tls/scripts/problems/*-init.sh と答案ファイルから自動検出します。
+TLSの採点設定を追加すると、その問題も採点・提出の対象になります。
+採点前にTLSを自動更新し、認証情報を引き継いで .tls.0 を削除します。
+更新に失敗した場合は、採点・提出を行わず終了します。
 同じ問題に .cpp と .js がある場合、一括処理では .cpp を優先します。
+章を指定した場合は、採点データがない問題も検出してエラーを表示します。
 提出成功の履歴は .submitted-full-score に記録し、同じ問題の再提出を省略します。
 採点失敗・満点未達・送信失敗の場合、終了コードは1です。
 NO_COLOR=1 で色を、NO_ANIMATION=1 でアニメーションを無効にできます。
@@ -125,6 +134,33 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+update_tls() {
+    local staging="$TEMP_DIR/tls-update" backup="${TLS_DIR}.0"
+    say_status run 'TLSを更新中…'
+    mkdir -p -- "$staging" || return 1
+    curl -4 --fail --silent --show-error --location \
+        --connect-timeout 10 --max-time 120 \
+        --output "$TEMP_DIR/tls.tgz" "$TLS_UPDATE_URL" || return 1
+    tar -xzf "$TEMP_DIR/tls.tgz" -C "$staging" || return 1
+    [[ -d "$staging/.tls/scripts/problems" && -f "$staging/.tls/scripts/problems/check.default.sh" ]] || {
+        fail 'TLS更新ファイルに採点スクリプトがありません。'; return 1;
+    }
+    if [[ -f "$TLS_DIR/data/auth" ]]; then
+        mkdir -p -- "$staging/.tls/data" || return 1
+        cp -- "$TLS_DIR/data/auth" "$staging/.tls/data/auth" || return 1
+    fi
+    rm -rf -- "$backup" || return 1
+    if [[ -d "$TLS_DIR" ]]; then
+        mv -- "$TLS_DIR" "$backup" || return 1
+    fi
+    if ! mv -- "$staging/.tls" "$TLS_DIR"; then
+        if [[ -d "$backup" ]]; then mv -- "$backup" "$TLS_DIR" || return 1; fi
+        return 1
+    fi
+    rm -rf -- "$backup" || return 1
+    say_status ok 'TLSを更新しました。'
+}
 
 valid_id() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[AE][0-9]+$ ]]; }
 recorded() {
@@ -201,7 +237,11 @@ discover() {
         while IFS= read -r -d '' file; do
             id="$(basename -- "$file" ".$ext")"
             valid_id "$id" || continue
-            [[ -f "$TLS_DIR/scripts/problems/$id-init.sh" ]] || continue
+            if [[ -n "$CHAPTER" ]]; then
+                [[ "${id%%.*}" == "$CHAPTER" ]] || continue
+            else
+                [[ -f "$TLS_DIR/scripts/problems/$id-init.sh" ]] || continue
+            fi
             [[ -z "${seen[$id]:-}" ]] || continue
             seen[$id]=1
             printf '%s\0%s\0' "$id" "$file"
@@ -216,6 +256,9 @@ while [[ "$#" -gt 0 ]]; do
         --all) ALL=1; shift ;;
         --check-all) ALL=1; DO_SUBMIT=0; shift ;;
         --check) DO_SUBMIT=0; shift ;;
+        --chapter)
+            [[ "$#" -ge 2 ]] || { usage >&2; exit 2; }
+            CHAPTER="$2"; ALL=1; shift 2 ;;
         --jobs|-j)
             [[ "$#" -ge 2 ]] || { usage >&2; exit 2; }
             JOBS="$2"; shift 2 ;;
@@ -224,6 +267,7 @@ while [[ "$#" -gt 0 ]]; do
     esac
 done
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { fail '--jobs は正の整数を指定してください。'; exit 2; }
+[[ -z "$CHAPTER" || "$CHAPTER" =~ ^[1-9][0-9]*$ ]] || { fail '--chapter は正の整数を指定してください。'; exit 2; }
 if [[ "${#POSITIONAL[@]}" -eq 0 ]]; then
     ALL=1
 elif [[ "${#POSITIONAL[@]}" -ne 2 || "$ALL" -eq 1 ]]; then
@@ -233,10 +277,11 @@ fi
 [[ "$(realpath -- "$SCRIPT_DIR")" == "$(realpath -- "$HOME/cpp")" ]] || {
     fail 'このスクリプトは ~/cpp に配置してください。'; exit 1;
 }
-[[ -d "$TLS_DIR/scripts/problems" ]] || { fail '.tls の採点スクリプトがありません。'; exit 1; }
-exec 9> "$TLS_DIR/.submit.lock"
+# TLSを入れ替えても排他ロックが維持されるよう、外側に置く。
+exec 9> "$SCRIPT_DIR/.submit.lock"
 flock -n 9 || { fail '別の submit.sh が実行中です。'; exit 1; }
 TEMP_DIR="$(mktemp -d)"
+update_tls || { fail 'TLSの自動更新に失敗しました。'; exit 1; }
 IDS=()
 SOURCES=()
 if [[ "$ALL" -eq 1 ]]; then

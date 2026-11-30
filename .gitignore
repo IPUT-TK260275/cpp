@@ -1,13 +1,13 @@
-# TLS credentials and local submission history
-/.tls/data/
-/.tls/**/auth
+# TLS is downloaded automatically by submit.sh
+/.tls/
+/.tls.0/
+/.tls.tgz
+
+# Local submission history
 /.submitted-full-score
 
 # Generated grading files and locks
-/.tls/problems/
-/.tls/.submit.lock
-/.tls/.grade.lock/
-/.tls/submit-*.lock
+/.submit.lock
 
 # Local environment metadata
 /.agents/
