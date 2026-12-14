@@ -1,0 +1,40 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "C++: ビルド",
+            "type": "process",
+            "command": "g++",
+            "args": [
+                "-std=gnu++17",
+                "-Wall",
+                "-Wextra",
+                "-g",
+                "${file}",
+                "-o",
+                "${fileDirname}/${fileBasenameNoExtension}.out",
+                "-lcurses"
+            ],
+            "options": { "cwd": "${fileDirname}" },
+            "problemMatcher": "$gcc",
+            "group": { "kind": "build", "isDefault": true }
+        },
+        {
+            "label": "C++: ビルドして実行",
+            "type": "process",
+            "command": "${fileDirname}/${fileBasenameNoExtension}.out",
+            "options": { "cwd": "${fileDirname}" },
+            "dependsOn": "C++: ビルド",
+            "presentation": { "focus": true, "panel": "dedicated", "clear": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "TLS: 採点のみ(提出しない)",
+            "type": "process",
+            "command": "${workspaceFolder}/submit.sh",
+            "args": ["--check", "${fileBasenameNoExtension}", "${file}"],
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": []
+        }
+    ]
+}
